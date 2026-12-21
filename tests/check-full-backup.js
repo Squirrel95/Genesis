@@ -384,7 +384,7 @@ async function test(name, fn) {
     for (const x of ['addJavascriptInterface(new NativeBridge(), "GenesisNative")', '@JavascriptInterface public boolean saveTextFile', 'ACTION_CREATE_DOCUMENT', 'window.genesisNativeSaved']) assert.ok(java.includes(x), x);
     const gradle = fs.readFileSync(path.join(__dirname, '..', 'app/build.gradle.kts'), 'utf8');
     assert.ok(gradle.includes('applicationId = "com.squirrelstudios.genesis"'));
-    assert.ok(gradle.includes('versionCode = 20'), 'version untouched (no release in this change)');
+    assert.ok(gradle.includes('versionCode = 21'), 'one step above the installed v0.9.4 (versionCode 20) so it installs as an update');
   });
 
   for (const [s, n] of results) console.log(s + '  ' + n);
