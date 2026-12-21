@@ -16,12 +16,21 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.ValueCallback;
 import android.webkit.WebResourceRequest;
+import android.webkit.JavascriptInterface;
+import android.content.pm.PackageInfo;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import org.json.JSONObject;
 
 /** Bundled-only offline Genesis UI, with Android file-picker support. */
 public class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> pendingFiles;
     private static final int FILE_PICKER = 112;
+    private static final int SAVE_FILE = 113;
+    // Text waiting for the user to pick where to save it (one save at a time).
+    private String pendingSaveId;
+    private String pendingSaveText;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -68,6 +77,9 @@ public class MainActivity extends Activity {
                 }
             }
         });
+        // Only bundled file:///android_asset pages are ever loaded (see shouldOverrideUrlLoading),
+        // so this bridge is reachable only from Genesis's own offline UI.
+        web.addJavascriptInterface(new NativeBridge(), "GenesisNative");
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.rgb(8,10,12));
         root.addView(web,new FrameLayout.LayoutParams(
@@ -86,8 +98,74 @@ public class MainActivity extends Activity {
         web.loadUrl("file:///android_asset/index.html");
     }
 
+    /** Lets the offline UI save backups through Android's own save dialog. */
+    private final class NativeBridge {
+        @JavascriptInterface public String appVersion() {
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return info.versionName;
+            } catch (Exception ex) { return ""; }
+        }
+
+        @JavascriptInterface public boolean saveTextFile(final String id, final String name, final String mime, final String text) {
+            if (id == null || text == null) return false;
+            final String safeName = (name == null || name.trim().isEmpty() ? "Genesis-backup.json" : name)
+                .replaceAll("[\\\\/:*?\"<>|]", "_");
+            runOnUiThread(() -> {
+                if (pendingSaveId != null) notifySaved(pendingSaveId, false, "Another save was still open");
+                pendingSaveId = id;
+                pendingSaveText = text;
+                try {
+                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType(mime == null || mime.isEmpty() ? "application/json" : mime);
+                    intent.putExtra(Intent.EXTRA_TITLE, safeName);
+                    startActivityForResult(intent, SAVE_FILE);
+                } catch (Exception ex) {
+                    finishSave(false, "No file app can save here");
+                }
+            });
+            return true;
+        }
+    }
+
+    private void finishSave(boolean ok, String message) {
+        String id = pendingSaveId;
+        pendingSaveId = null;
+        pendingSaveText = null;
+        if (id != null) notifySaved(id, ok, message);
+    }
+
+    private void notifySaved(String id, boolean ok, String message) {
+        if (web == null) return;
+        String js = "window.genesisNativeSaved&&window.genesisNativeSaved(" + JSONObject.quote(id) + "," + ok + "," + JSONObject.quote(message == null ? "" : message) + ")";
+        web.post(() -> { if (web != null) web.evaluateJavascript(js, null); });
+    }
+
     @Override protected void onActivityResult(int req, int result, Intent data) {
         super.onActivityResult(req, result, data);
+        if (req == SAVE_FILE) {
+            final Uri target = (result == RESULT_OK && data != null) ? data.getData() : null;
+            final String text = pendingSaveText;
+            if (target == null || text == null) { finishSave(false, "Save cancelled"); return; }
+            // Write off the UI thread; large backups with artwork can be many megabytes.
+            new Thread(() -> {
+                boolean ok = false;
+                String message = "";
+                try (OutputStream out = getContentResolver().openOutputStream(target, "w")) {
+                    if (out == null) throw new java.io.IOException("Could not open the chosen file");
+                    out.write(text.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    ok = true;
+                } catch (Exception ex) {
+                    message = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+                }
+                final boolean done = ok;
+                final String msg = message;
+                runOnUiThread(() -> finishSave(done, msg));
+            }).start();
+            return;
+        }
         if (req == FILE_PICKER && pendingFiles != null) {
             pendingFiles.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
             pendingFiles = null;
