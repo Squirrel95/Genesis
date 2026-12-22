@@ -1,11 +1,11 @@
-name: Genesis v0.9.5 signed TEST build (update over v0.9.4)
+name: Genesis signed TEST build (installs as an update)
 # Builds a test APK signed with the same permanent Genesis key as v0.8.7-v0.9.4,
 # so it installs as an UPDATE and keeps app data. It is attached to a DRAFT
 # release (only repo owners can see a draft). Nothing is published.
 on:
   push:
     branches: [feature/full-backup-foundation-20261221]
-    paths: [.github/workflows/genesis-v095-signed-test-build.yml]
+    paths: [.github/workflows/genesis-signed-test-build.yml, app/build.gradle.kts]
   workflow_dispatch:
 jobs:
   signed-test-build:
@@ -27,13 +27,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Tests
+      - name: Tests and version
         run: |
-          node tests/check-full-backup.js
-          node tests/check-command-core.js
-          node tests/check-personal-dino-tracker.js
+          set -euo pipefail
+          for t in tests/check-*.js; do echo "== $t"; node "$t"; done
           grep -q 'applicationId = "com.squirrelstudios.genesis"' app/build.gradle.kts
-          grep -q 'versionCode = 21' app/build.gradle.kts
+          VC=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts)
+          VN=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          test "$VC" -gt 20 || { echo "versionCode $VC is not above the released v0.9.4 (20)"; exit 1; }
+          echo "VC=$VC" >> "$GITHUB_ENV"; echo "VN=$VN" >> "$GITHUB_ENV"
       - name: Ensure Android SDK 35
         run: |
           if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ]; then
@@ -62,16 +64,17 @@ jobs:
           "$BT/apksigner" verify --print-certs "$APK" | tee certs.txt
           grep -qi "certificate SHA-256 digest: $EXPECTED_CERT_SHA256" certs.txt || { echo "Signing key differs from v0.9.4: refusing (would force an uninstall)"; exit 1; }
           "$BT/aapt" dump badging "$APK" | head -1 | tee badging.txt
-          grep -q "package: name='com.squirrelstudios.genesis' versionCode='21'" badging.txt
-          unzip -Z1 "$APK" | grep -Fx assets/genesis-full-backup.js
-          unzip -Z1 "$APK" | grep -Fx assets/genesis-full-backup-ui.js
-          cp "$APK" Genesis-v0.9.5-full-backup-TEST.apk
-          sha256sum Genesis-v0.9.5-full-backup-TEST.apk | tee APK-SHA256.txt
+          grep -q "package: name='com.squirrelstudios.genesis' versionCode='$VC'" badging.txt
+          for f in genesis-full-backup.js genesis-full-backup-ui.js genesis-auto-backup.js genesis-legacy-notes.js ark-library.js ragnarok-data.js ark-offline-guides.js; do
+            unzip -Z1 "$APK" | grep -Fx "assets/$f"
+          done
+          cp "$APK" "Genesis-v$VN-TEST.apk"
+          sha256sum "Genesis-v$VN-TEST.apk" | tee APK-SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Genesis-v0.9.5-full-backup-TEST-APK
+          name: Genesis-TEST-APK
           path: |
-            Genesis-v0.9.5-full-backup-TEST.apk
+            Genesis-v*-TEST.apk
             APK-SHA256.txt
           if-no-files-found: error
       - name: Attach to a DRAFT release (not published)
@@ -79,10 +82,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view v0.9.5-test >/dev/null 2>&1; then
-            gh release upload v0.9.5-test Genesis-v0.9.5-full-backup-TEST.apk APK-SHA256.txt --clobber
+          TAG="v$VN-test"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "Genesis-v$VN-TEST.apk" APK-SHA256.txt --clobber
           else
-            gh release create v0.9.5-test Genesis-v0.9.5-full-backup-TEST.apk APK-SHA256.txt --draft --target "$GITHUB_SHA" \
-              --title "Genesis v0.9.5 TEST: Full Backup (draft, not published)" \
-              --notes "Test build. Installs as an update over v0.9.4 (same signing key, versionCode 21). Adds FULL BACKUP / RESTORE / UNDO in Settings and fixes EXPORT JSON BACKUP saving. Make a FULL BACKUP right after updating. Not an approved release."
+            gh release create "$TAG" "Genesis-v$VN-TEST.apk" APK-SHA256.txt --draft --target "$GITHUB_SHA" \
+              --title "Genesis v$VN TEST (draft, not published)" \
+              --notes "Test build, versionCode $VC. Installs as an update over v0.9.4 and later test builds (same signing key). Make a FULL BACKUP right after updating. Not an approved release."
           fi

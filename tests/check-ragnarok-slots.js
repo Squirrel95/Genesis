@@ -1,50 +1,33 @@
-// Regression tests: the ARK slots must actually display installed Ragnarok facts.
-// Run: node tests/check-ragnarok-slots.js
+// The ARK reference must actually display the installed Ragnarok packs (retargeted to v0.9.6).
 'use strict';
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const assets = path.resolve(__dirname,'../app/src/main/assets');
-const html = fs.readFileSync(path.join(assets,'index.html'),'utf8');
-const external = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(x=>x[1]);
-for (const name of ['ragnarok-data.js','ragnarok-update-1-explore.js','ragnarok-update-2-taming.js','ragnarok-update-3-progression.js','ragnarok-slots.js'])
- assert(external.includes(name),'missing loaded asset '+name);
-const memory = new Map();
-const storage = {getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k),key:i=>[...memory.keys()][i],get length(){return memory.size}};
-const ids={
- screen:{innerHTML:''},
- toast:{textContent:'',classList:{add(){},remove(){}}},
- gameNoteTitle:{value:'My tested note'},
- gameNoteBody:{value:'Wild Griffin near mountains'},
- gameNoteSource:{value:''}
-};
-const doc={getElementById:k=>ids[k]||(ids[k]={innerHTML:'',value:''}),querySelectorAll:()=>[],body:{style:{setProperty(){}}}};
-const ctx=vm.createContext({window:{},document:doc,localStorage:storage,scrollTo(){},setTimeout(){},confirm:()=>true,URL,console});
-for(const name of external)vm.runInContext(fs.readFileSync(path.join(assets,name),'utf8'),ctx,{filename:name});
-const inline=html.slice(html.lastIndexOf('<script>')+8,html.indexOf('</script>',html.lastIndexOf('<script>')));
-vm.runInContext(inline,ctx,{filename:'index-inline.js'});
-const act=code=>vm.runInContext(code,ctx);
-assert.equal(act('ragAllFacts().length'),96,'missing Ragnarok facts');
-act("selectGame('ASA')");
-let page=act('gamePage()');
-assert(page.includes('Bosses & Progression'),'missing boss folder');
-assert(page.includes('source-backed entries'),'missing folder counts');
-act("selectGameFolder('Dashboard')");
-page=act('gamePage()');
-for(const count of [24,27,28])assert(page.includes(count+' reference entries'),'missing visible data pack '+count);
-for(const word of ['Bison','Nunatak'])assert(page.includes(word),'missing real visible fact '+word);
-for(const folder of ['Creatures & Taming','Breeding & Genetics','Crafting & Recipes','Items & Resources','Maps & Caves','Bosses & Progression','Servers & Transfers']){
- act('selectGameFolder('+JSON.stringify(folder)+')');
- page=act('gamePage()');
- assert(act('ragSlotFacts('+JSON.stringify(folder)+').length')>0,'empty expected populated slot '+folder);
- assert(page.includes('Sources & verification (optional)'),'missing optional provenance information in '+folder);
-}
-act("selectGameFolder('Base Building')");
-assert(act('gamePage()').includes('No Ragnarok-specific source-backed reference data'),'unsupported section not marked pending');
-act("selectGameFolder('Creatures & Taming');beginGameNote();saveGameNote()");
-assert.equal(act("gameNotesRead()['ASA::Creatures & Taming'].length"),1,'personal note not saved');
-assert(act('gamePage()').includes('My tested note'),'personal note not displayed');
-act("openRagPack('progress')");
-assert(act('gamePage()').includes('28 references in this view'),'pack deep link broken');
-console.log('PASS: Ragnarok total, visible packs, 7 category slots, sources, note storage, and deep links');
+const { loadPage, ARK_FILES } = require('./lib/page-harness');
+const p = loadPage(ARK_FILES);
+const L = 'window.GenesisArkLibrary';
+const facts = p.run(L + '.allFacts()');
+assert.equal(facts.length, 96, 'missing Ragnarok facts');
+assert.equal(new Set(facts.map((f) => f.id)).size, 96, 'duplicate fact ids');
+p.click({ ark: 'tab', v: 'reference' });
+let page = p.run(L + '.render()');
+for (const label of ['OVERVIEW &amp; CATALOGUE • 17', 'EXPLORATION &amp; CAVES • 24', 'TAMING &amp; BREEDING • 27', 'BOSSES, TEK &amp; RESOURCES • 28']) assert(page.includes(label), 'missing visible pack ' + label);
+assert(page.includes('96 OF 96 MATCHING'));
+assert(page.includes('SHOW MORE'), 'long lists should page');
+p.click({ ark: 'more' });
+assert(p.run(L + '.render()').includes('96 OF 96 MATCHING') && !p.run(L + '.render()').includes('SHOW MORE'));
+p.click({ ark: 'pack', v: 'progress' });
+page = p.run(L + '.render()');
+assert(page.includes('28 OF 96 MATCHING') && page.includes('Nunatak'), 'pack filter broken');
+p.click({ ark: 'pack', v: 'all' });
+p.run(L + ".state.q='bison'");
+page = p.run(L + '.render()');
+assert(/(\d+) OF 96 MATCHING/.test(page) && Number(page.match(/(\d+) OF 96 MATCHING/)[1]) > 0 && page.includes('Bison'), 'search broken');
+assert(page.includes('PUBLISHER DOCUMENTATION') || page.includes('COMMUNITY DOCUMENTATION'), 'evidence level not shown');
+assert(page.includes('<summary>Source (optional)</summary>'), 'source not behind optional section');
+p.run(L + ".state.q='zzzz-nothing'");
+assert(p.run(L + '.render()').includes('No matching references.'));
+// Starter facts and your own ARK notes still work with the existing SAVE OFFLINE ENTRY form.
+p.run(L + ".state.q=''");
+p.click({ ark: 'tab', v: 'notes' });
+page = p.run(L + '.render()');
+assert(page.includes('ASA and ASE are different games') && page.includes('data-action="addArk"') && page.includes('id="arkTitle"'));
+console.log('PASS: 96 facts in 4 visible packs, filters, search, paging, evidence, starter facts and ARK notes form');

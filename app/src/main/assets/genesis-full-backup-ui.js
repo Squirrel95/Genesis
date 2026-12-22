@@ -34,6 +34,8 @@
     return String(s).replace(/[&<>"']/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]; });
   }
 
+  window.GenesisFullBackupUI = { offerRestore: function (text) { offerRestore(text); }, stamp: function () { return stamp(); }, summary: function (c) { return summary(c); } };
+
   // Called by MainActivity when the Android save dialog finishes.
   window.genesisNativeSaved = function (id, ok, message) {
     var cb = saveCallbacks[id];
@@ -73,6 +75,7 @@
     status('Backup ready: ' + summary(result.counts) + '. Choose where to save it.');
     var saved = await window.genesisSaveTextFile(name, 'application/json', result.text);
     if (saved.ok) {
+      try { localStorage.setItem('genesis.backup.lastSavedFile', new Date().toISOString()); } catch (_) {}
       status('Saved ' + name + ': ' + summary(result.counts) + '. Checksum ' + result.sha256.slice(0, 12) + '. Keep a copy off this phone too.');
       note('Full backup saved');
     } else {
@@ -84,7 +87,12 @@
     pendingRestore = null;
     if (!file) return;
     status('Checking ' + file.name + '...');
-    var text = await file.text();
+    offerRestore(await file.text());
+  }
+
+  // Checks a backup and shows CONFIRM RESTORE. Used for files and for automatic snapshots.
+  function offerRestore(text) {
+    pendingRestore = null;
     var check = B.verify(text);
     if (!check.ok) { status('Not restored: ' + check.problems.join(' ')); return; }
     pendingRestore = text;

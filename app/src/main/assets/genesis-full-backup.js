@@ -27,6 +27,10 @@
   // Databases Genesis is known to create. Used only when the WebView cannot list them.
   var KNOWN_DATABASES = ['squirrel-genesis-artwork'];
   var SAFETY_DB = 'genesis-restore-safety';
+  var AUTO_DB = 'genesis-auto-snapshots';
+  // Genesis's own backup stores are never copied into a backup or overwritten by a restore.
+  var INTERNAL_DBS = [SAFETY_DB, AUTO_DB];
+  function isInternal(name) { return INTERNAL_DBS.indexOf(name) >= 0; }
   var SAFETY_STORE = 'snapshots';
   var SAFETY_KEY = 'last';
   var MAX_RESTORE_BYTES = 400 * 1024 * 1024;
@@ -242,7 +246,7 @@
     if (typeof f.databases === 'function') {
       try {
         var list = await f.databases();
-        return list.map(function (d) { return d.name; }).filter(function (n) { return n && n !== SAFETY_DB; });
+        return list.map(function (d) { return d.name; }).filter(function (n) { return n && !isInternal(n); });
       } catch (_) { /* fall through to the known list */ }
     }
     return KNOWN_DATABASES.slice();
@@ -475,7 +479,7 @@
     // 3. IndexedDB: create missing stores/indexes, then put every record.
     var records = 0;
     for (var d of p.indexedDB) {
-      if (d.name === SAFETY_DB) continue;
+      if (isInternal(d.name)) continue;
       records += await writeDatabase(d);
     }
     return { localStorageKeys: touched.length, records: records, createdAt: check.createdAt };
@@ -489,7 +493,7 @@
   }
 
   var api = {
-    FORMAT: FORMAT, VERSION: VERSION,
+    FORMAT: FORMAT, VERSION: VERSION, AUTO_DB: AUTO_DB,
     create: create, verify: verify, restore: restore,
     restoreSafetyCopy: restoreSafetyCopy, hasSafetyCopy: hasSafetyCopy,
     encodeValue: encodeValue, decodeValue: decodeValue, sha256Hex: sha256Hex

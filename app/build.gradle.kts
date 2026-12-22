@@ -13,8 +13,8 @@ android {
         applicationId = "com.squirrelstudios.genesis"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "0.9.5-full-backup"
+        versionCode = 22
+        versionName = "0.9.6-ark-library"
     }
     signingConfigs {
         create("genesisRelease") {
